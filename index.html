@@ -21,7 +21,7 @@
     #mfw .mfl-err { max-width: 420px; width: 100%; }
   </style>
   <style id="mfl-css">
-/* ミルキーファーム 読み込み中・更新中・送信中の表示（mf_loading v1 2026-12-21 依頼2055）。クラス名はすべて mfl- で始まる */
+/* ミルキーファーム 読み込み中・更新中・送信中の表示（mf_loading v3 2026-12-24。v1 は 2026-12-21 依頼2055）。クラス名はすべて mfl- で始まる */
 :root{--mfl-navy:#1b3a4c;--mfl-blue:#2e5f7a;--mfl-sky:#4c88aa;--mfl-gold:#c9a55a;--mfl-gold2:#ecd697;--mfl-ink:#16303f;--mfl-sub:#5d7383;--mfl-line:#d9e4ec;--mfl-red:#a8452f;--mfl-red-bg:#f6e3dd;--mfl-amber:#8a5a00;--mfl-amber-bg:#fbefd2;--mfl-green:#2f6b3a}
 #mfl-bar{position:fixed;left:0;right:0;top:0;height:4px;z-index:2147483000;pointer-events:none;overflow:hidden;opacity:0;transition:opacity .25s;background:rgba(76,136,170,.18)}
 #mfl-bar.on{opacity:1}
@@ -55,20 +55,27 @@ button.mfl-sending,.mfl-sending{cursor:progress!important;opacity:.85}
 button.mfl-ok,.mfl-ok{background:var(--mfl-green)!important;color:#fff!important;border-color:transparent!important;opacity:1!important}
 button.mfl-ng,.mfl-ng{background:var(--mfl-red)!important;color:#fff!important;border-color:transparent!important;opacity:1!important}
 .mfl-stamp{font-size:12px;font-weight:700;color:var(--mfl-sub)}
-#mfl-stamp{position:fixed;right:8px;bottom:6px;z-index:2147482998;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.88);border:1px solid var(--mfl-line);pointer-events:none}
+#mfl-stamp{position:fixed;right:8px;bottom:6px;z-index:2147482998;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.88);border:1px solid var(--mfl-line);pointer-events:none;opacity:1;-webkit-transition:opacity .6s;transition:opacity .6s}
+#mfl-stamp.mfl-out{opacity:0}
 @media (prefers-reduced-motion:reduce){#mfl-bar i,.mfl-spin{-webkit-animation-duration:2.4s;animation-duration:2.4s}}
 </style>
 <script id="mfl-js">
-/* ミルキーファーム 読み込み中・更新中・送信中の表示（mf_loading v1 2026-12-21 依頼2055）
-   使い方は README.md。外のサイトから何も読み込まない。古いブラウザでも動くよう ES5 で書く */
+/* ミルキーファーム 読み込み中・更新中・送信中の表示（mf_loading v3 2026-12-24。v1 は 2026-12-21 依頼2055）
+   使い方は README.md。外のサイトから何も読み込まない。古いブラウザでも動くよう ES5 で書く
+   v2（Codeタブへ 20261223-190500-a3・a4）：右下の「更新 HH:MM」は4秒で薄く消す（ボタンや数字に重なっていた）／heavy:true の所は「集計しています（20秒ほど）」
+   v3（大誠さん 12/24 22:06。Codeタブへ 行157）：通信のせいにする言葉は何秒たっても出さない。長いときは「時間がかかっています。そのままお待ちください」、
+   読み込めなかったときは「読み込めませんでした」と「もう一度」だけ */
 (function (w, d) {
   if (w.MF && w.MF.version) return;
   var MF = w.MF = w.MF || {};
-  MF.version = '1';
-  MF.SLOW = 5000;    // これをこえたら「時間がかかっています（電波を確認）」
+  MF.version = '3';
+  MF.SLOW = 5000;    // これをこえたら「時間がかかっています。そのままお待ちください」（heavy:true の所は「集計しています（20秒ほど）」）
+  MF.LONG = 20000;   // heavy・slowText の所：これをこえたら「時間がかかっています。そのままお待ちください」に変える
   MF.LIMIT = 20000;  // これをこえたら「読み込めませんでした」と「もう一度」
+  MF.HEAVY_LIMIT = 45000;  // heavy:true（集計に10〜20秒かかる画面）の「読み込めませんでした」
+  MF.STAMP_MS = 4000;      // 右下の「更新 HH:MM」を出しておく長さ
   var T = MF.T = {
-    load: '読み込み中…', update: '更新中…', slow: '時間がかかっています（電波を確認）',
+    load: '読み込み中…', update: '更新中…', slow: '時間がかかっています。そのままお待ちください', heavy: '集計しています（20秒ほど）',
     fail: '読み込めませんでした', retry: 'もう一度', send: '送信中…', done: '済みました ✓',
     sendFail: '送れませんでした。もう一度', stamp: '更新 '
   };
@@ -126,7 +133,8 @@ button.mfl-ng,.mfl-ng{background:var(--mfl-red)!important;color:#fff!important;b
     t.classList.remove('mfl-stale');
   }
 
-  /* ---- 読み込み：MF.load(task, {target, stale, text, note, small, quiet, slow, limit, retry, onError, onLimit, stamp}) ----
+  /* ---- 読み込み：MF.load(task, {target, stale, text, note, small, quiet, heavy, slow, limit, retry, onError, onLimit, stamp}) ----
+     heavy:true：集計に5秒より長くかかると分かっている画面。5秒で「集計しています（20秒ほど）」、20秒で「時間がかかっています。そのままお待ちください」、45秒で「読み込めませんでした」。
      target：くるくる・「読み込み中…」を出す所（要素か id）。省くと画面の上に小さな札。quiet:true なら札は5秒をこえてから（自前の表示がある画面）。
      onError(e)：失敗したとき。onLimit()：20秒をこえて「読み込めませんでした」を出したとき（自前のくるくるを止めるなど）。
      stale：古い中身を薄くして「更新中…」を重ねる（省くと、target に中身があれば重ねる）。small:true は小さな所（写真1枚など）用。
@@ -140,6 +148,7 @@ button.mfl-ng,.mfl-ng{background:var(--mfl-red)!important;color:#fff!important;b
     function attempt() {
       var t = $(o.target), tok = {}, ui = null, live = true, bon = true, tm = [];
       var stale = o.stale;
+      var tSlow = o.slow || MF.SLOW, tLimit = o.limit || (o.heavy ? MF.HEAVY_LIMIT : MF.LIMIT);
       if (t) { clearUi(t); t._mfl = tok; t.classList.add('mfl-host'); if (stale == null || stale === 'auto') stale = hasContent(t); }
       MF.bar(true);
       function boff() { if (bon) { bon = false; MF.bar(false); } }
@@ -156,16 +165,16 @@ button.mfl-ng,.mfl-ng{background:var(--mfl-red)!important;color:#fff!important;b
       } else if (!o.quiet) {
         ui = toast(spin() + '<span class="mfl-t">' + esc(o.text || T.load) + '</span>');
       }
-      function slow() {
+      function slow(s) {
         if (!ui && o.quiet && !t) ui = toast(spin() + '<span class="mfl-t"></span>');
         if (!ui) return;
         var n = ui.querySelector('.mfl-note');
-        if (n) { n.textContent = o.slowText || T.slow; ui.classList.add('mfl-slow'); }
-        else { txt(o.slowText || T.slow); (ui.classList.contains('mfl-pill') ? ui : ui.querySelector('.mfl-pill')).classList.add('mfl-slow'); }
+        if (n) { n.textContent = s; ui.classList.add('mfl-slow'); }
+        else { txt(s); (ui.classList.contains('mfl-pill') ? ui : ui.querySelector('.mfl-pill')).classList.add('mfl-slow'); }
       }
       function fail(e) {
         boff(); if (!mine()) return;
-        var msg = e ? (e.message || String(e)) : '';
+        var msg = e ? (e.message || String(e)) : '';   // e が無い＝時間切れ。「読み込めませんでした」と「もう一度」だけ
         var inner = '<span>' + esc(o.failText || T.fail) + '</span>' + (msg ? '<span class="mfl-note">' + esc(msg) + '</span>' : '') +
           '<button type="button" class="mfl-retry">' + esc(T.retry) + '</button>';
         var old = ui;
@@ -181,8 +190,11 @@ button.mfl-ng,.mfl-ng{background:var(--mfl-red)!important;color:#fff!important;b
           else w.location.reload();
         };
       }
-      tm.push(setTimeout(function () { if (live && mine()) slow(); }, o.slow || MF.SLOW));
-      tm.push(setTimeout(function () { if (live) { fail(null); if (o.onLimit) { try { o.onLimit(); } catch (x) { } } } }, o.limit || MF.LIMIT));
+      // 5秒：ふつうは「時間がかかっています。そのままお待ちください」。集計の字（heavy・slowText）を出した所は、20秒をこえたらその文に変える
+      var first = o.slowText || (o.heavy && tSlow < MF.LONG ? T.heavy : T.slow);
+      tm.push(setTimeout(function () { if (live && mine()) slow(first); }, tSlow));
+      if (first !== T.slow && tSlow < MF.LONG && MF.LONG < tLimit) tm.push(setTimeout(function () { if (live && mine()) slow(T.slow); }, MF.LONG));
+      tm.push(setTimeout(function () { if (live) { fail(null); if (o.onLimit) { try { o.onLimit(); } catch (x) { } } } }, tLimit));
       var p;
       try { p = typeof task === 'function' ? task() : task; } catch (e) { p = Promise.reject(e); }
       Promise.resolve(p).then(function (v) {
@@ -259,12 +271,17 @@ button.mfl-ng,.mfl-ng{background:var(--mfl-red)!important;color:#fff!important;b
     return s;
   };
 
-  /* ---- 最後に取ってきた時刻：MF.stamp(target) → 「更新 20:55」。target を省くと右下に小さく ---- */
+  /* ---- 最後に取ってきた時刻：MF.stamp(target) → 「更新 20:55」。target を省くと右下に小さく出し、4秒で薄く消す ----
+     （2026-12-24：出したままだと保存ボタンや表の数字に重なった。ずっと出しておきたい画面は、見出しの横などの要素を target に渡す） */
+  var stampT = null;
   MF.stamp = function (target, time) {
     var e = $(target), s = (T.stamp) + hm(time);
     if (!e) {
       e = d.getElementById('mfl-stamp');
       if (!e) { e = d.createElement('div'); e.id = 'mfl-stamp'; e.className = 'mfl-stamp'; root().appendChild(e); }
+      e.classList.remove('mfl-out');
+      clearTimeout(stampT);
+      stampT = setTimeout(function () { e.classList.add('mfl-out'); }, MF.STAMP_MS);
     } else e.classList.add('mfl-stamp');
     e.textContent = s;
     return s;
